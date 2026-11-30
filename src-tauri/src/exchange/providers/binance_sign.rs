@@ -182,6 +182,44 @@ pub(crate) mod tests {
         assert!(param.ends_with("%3D%3D") && param.contains("%2F") && !param.contains('/'));
     }
 
+    /// More known answers from OpenSSL 3.2.4 (`openssl pkeyutl -sign -rawin`,
+    /// key = PKCS#8 of the derived seed): a spot market order, a futures stop
+    /// and a timestamp-only payload, each under its own seed. Ed25519 is
+    /// deterministic, so a change of the Ed25519 crate (or of the curve crate
+    /// under it) must leave every byte of these signatures and public keys
+    /// unchanged.
+    #[test]
+    fn ed25519_signatures_match_openssl_for_order_payloads() {
+        let cases = [
+            (
+                "ed25519 kat spot order",
+                "symbol=BTCUSDT&side=BUY&type=MARKET&quoteOrderQty=25.5&newClientOrderId=ae-1-abc&timestamp=1764547200000&recvWindow=5000",
+                "rlYBKVdEWukLOUL+ocLVNGUUNSONC2yS5j/UAdSL01c=",
+                "G5l2FNCO2k86osV3XtiyjDlKJtLgWAw7R//UxbmalfA7WR42VGq6wK2NT8qiCnI61KeZxM32wFq78eO4Q9PICA==",
+            ),
+            (
+                "ed25519 kat futures stop",
+                "symbol=ETHUSDT&side=SELL&positionSide=BOTH&type=STOP_MARKET&stopPrice=3012.45&closePosition=true&workingType=MARK_PRICE&timestamp=1764547200123",
+                "P0KIOhlU79F7SnhEjaIxb8/q5UKfbKUn11j7ZbDtRtE=",
+                "amh2tWyuH2RLqSsST7bZQAZz5+vsP+DhbwDACzSTjpFiXe7Kt61vkZ2x4wcZCMthtMnAfulEFnulvcPrGTgSBA==",
+            ),
+            (
+                "ed25519 kat timestamp only",
+                "timestamp=1764547200456",
+                "4UpNqGKQ5dmMFVZ35WLipebqS0xb5woFp7nOXeDk8zQ=",
+                "Q6tfWe+e08J70CUCTsuN2QjshOM8nYxA56m4o5ayrFw7QMkfexDpB0seFLEnoiRwAB7Zk4neYdJ8Z4TyEJ06Aw==",
+            ),
+        ];
+        for (label, payload, public_b64, sig_b64) in cases {
+            let pending = Ed25519Pending::from_seed(&test_seed(label));
+            let key = signing_key(pending.seed_b64()).expect("seed decodes");
+            assert_eq!(B64.encode(key.verifying_key().as_bytes()), public_b64, "{label}");
+            assert_eq!(ed25519_base64(&key, payload), sig_b64, "{label}");
+            let param = BinanceSigner::Ed25519(pending.seed_b64()).signature_param(payload).unwrap();
+            assert_eq!(param, percent_encode_b64(sig_b64), "{label}");
+        }
+    }
+
     #[test]
     fn the_signature_verifies_against_the_registered_public_key() {
         use ed25519_dalek::{Signature, Verifier, VerifyingKey};
